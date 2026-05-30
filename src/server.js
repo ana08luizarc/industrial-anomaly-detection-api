@@ -2,11 +2,15 @@ import grpc from '@grpc/grpc-js';
 import protoLoader from '@grpc/proto-loader';
 import { Worker } from 'worker_threads';
 import { autenticar } from './authenticator.js';
+import conectarMongoDB from './config/mongodb.js';
+import LeituraSensor from './models/LeituraSensor.js';
 
 const packageDef = protoLoader.loadSync('./proto/sensor.proto');
 const proto = grpc.loadPackageDefinition(packageDef).sentinela;
 
+
 const THRESHOLD = 1.0; // Limite do score de anomalia
+conectarMongoDB();
 
 function enviarDados(call, callback) {
   const { device_id, token, temperatura, pressao, frequencia } = call.request;
@@ -22,7 +26,7 @@ function enviarDados(call, callback) {
     workerData: { temperatura, pressao, frequencia }
   });
 
-  worker.on('message', (score) => {
+  worker.on('message', async (score) => {
     const anomalia = score > THRESHOLD;
     const acao = anomalia
       ? (score > 2.0 ? 'isolamento' : 'alerta')
@@ -30,7 +34,24 @@ function enviarDados(call, callback) {
 
     console.log(`[${device_id}] Score: ${score.toFixed(2)} → ${acao}`);
 
-    callback(null, { anomalia, score, acao });
+    // Salvar leitura no MongoDB
+// Salvar leitura no MongoDB (se disponível)
+try {
+  const leitura = new LeituraSensor({
+    sensor_id: device_id,
+    temperatura,
+    pressao,
+    frequencia,
+    anomalia,
+    score,
+    acao
+  });
+  await leitura.save();
+} catch (erro) {
+  console.warn('Não foi possível salvar no MongoDB:', erro.message);
+}
+
+callback(null, { anomalia, score, acao });
   });
 
   worker.on('error', (err) => {
